@@ -1,0 +1,6 @@
+# local settings and secrets
+lab.env
+*.env
+!lab.env.example
+# runtime output
+*.log
