@@ -1,0 +1,4 @@
+#cloud-config
+# Test/client VM for the AZ-700 super lab: network tools only. Paste into "Custom data".
+package_update: true
+packages: [curl, dnsutils, traceroute, mtr-tiny, tcpdump, netcat-openbsd]

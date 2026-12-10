@@ -300,3 +300,5 @@ Sources: [Juniper vSRX on Azure requirements](https://networkingdocs.hpe.com/doc
   changed, it doesn't restart FRR.
 - `README.md`, `PORTAL-GUIDE.md`: this file, and the same lab built by hand in the Azure portal.
 - `lab.env.example`: template for the git-ignored `lab.env` (console password, overrides).
+- `super-lab/`: the AZ-700 super lab plan ([SUPER-LAB.md](super-lab/SUPER-LAB.md)) and its head office
+  ([super-lab/hq](super-lab/hq/README.md)).

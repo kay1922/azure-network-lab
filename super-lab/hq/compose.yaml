@@ -1,0 +1,52 @@
+# Head office ("on-prem") of the AZ-700 super lab. Base services; combine with
+# compose.local.yaml (stand-in Azure gateway, no internet exposure) or compose.azure.yaml
+# (real Azure VPN gateway). Use ./hq.sh instead of calling docker compose directly.
+name: hq
+
+x-node: &node
+  image: hq-node:latest
+  build: ./image
+  cap_add: [NET_ADMIN, NET_RAW]
+  restart: unless-stopped
+
+services:
+  cpe:
+    <<: *node
+    hostname: hq-cpe
+    command: [router]
+    cap_add: [NET_ADMIN, NET_RAW, SYS_ADMIN]   # FRR refuses to start without CAP_SYS_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.rp_filter: "0"       # active-active tunnels: return traffic may use the other tunnel
+      net.ipv4.conf.default.rp_filter: "0"
+    networks:
+      hq-lan: { ipv4_address: 192.168.10.1 }
+
+  dns:
+    <<: *node
+    hostname: hq-dns
+    command: [dns]
+    environment:
+      HQ_LAN_IP: 192.168.10.1
+      DNS_IP: 192.168.10.53
+      CLIENT_IP: 192.168.10.10
+      AZURE_DNS_IP: ${AZURE_DNS_IP:-}
+      AZURE_DNS_ZONES: ${AZURE_DNS_ZONES:-}
+    networks:
+      hq-lan: { ipv4_address: 192.168.10.53 }
+
+  client:
+    <<: *node
+    hostname: hq-client
+    command: [client]
+    environment:
+      HQ_LAN_IP: 192.168.10.1
+      DNS_IP: 192.168.10.53
+    networks:
+      hq-lan: { ipv4_address: 192.168.10.10 }
+
+networks:
+  hq-lan:
+    internal: true                              # the LAN reaches the world only through cpe
+    ipam:
+      config: [{ subnet: 192.168.10.0/24, gateway: 192.168.10.254 }]

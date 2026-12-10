@@ -1,0 +1,14 @@
+#cloud-config
+# Web VM for the AZ-700 super lab: nginx with a page that names the VM and its region,
+# plus /api/ for path-based routing tests. Paste into "Custom data" when creating the VM.
+package_update: true
+packages: [nginx, curl, dnsutils, traceroute]
+runcmd:
+  - |
+    H=$(hostname)
+    R=$(curl -s -H Metadata:true "http://169.254.169.254/metadata/instance/compute/location?api-version=2021-02-01&format=text")
+    echo "<h1>$H</h1><p>region: $R</p>" > /var/www/html/index.html
+    mkdir -p /var/www/html/api
+    printf '{"host":"%s","region":"%s","service":"api"}\n' "$H" "$R" > /var/www/html/api/index.html
+    echo ok > /var/www/html/health
+    systemctl enable --now nginx

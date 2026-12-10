@@ -1,0 +1,29 @@
+# Azure mode: cpe gets an uplink network with UDP 500/4500 published on the VPS, and tunnels
+# to the real Azure VPN gateway. Values come from hq.env (see hq.env.example).
+# hq.sh also restricts those ports to the Azure gateway IPs (DOCKER-USER chain).
+services:
+  cpe:
+    environment:
+      WAN_IP: 172.30.10.10
+      IKE_LOCAL_ID: ${IKE_LOCAL_ID:?IKE_LOCAL_ID (VPS public IP) not set}
+      PEER_IPS: ${PEER_IPS:?PEER_IPS (Azure gateway public IPs) not set}
+      PEER_BGP_IPS: ${PEER_BGP_IPS:?PEER_BGP_IPS (Azure gateway BGP IPs) not set}
+      HQ_ASN: "65010"
+      HQ_BGP_IP: 192.168.255.1
+      HQ_LAN_IP: 192.168.10.1
+      PEER_ASN: "65515"
+      ADVERTISE: 192.168.10.0/24
+      ACCEPT_PREFIXES: 10.0.0.0/8,172.16.0.0/12
+      IKE_PROPOSAL: aes256-sha256-modp2048
+      ESP_PROPOSAL: aes256gcm16-modp2048
+      PSK: ${PSK:?PSK not set}
+    ports:
+      - "500:500/udp"
+      - "4500:4500/udp"
+    networks:
+      hq-uplink: { ipv4_address: 172.30.10.10 }
+
+networks:
+  hq-uplink:
+    ipam:
+      config: [{ subnet: 172.30.10.0/24, gateway: 172.30.10.1 }]

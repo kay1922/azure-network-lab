@@ -4,3 +4,6 @@ lab.env
 !lab.env.example
 # runtime output
 *.log
+# super lab head office
+super-lab/hq/hq.env
+super-lab/hq/.hq-mode
