@@ -49,6 +49,16 @@ Your subscription is pay-as-you-go with no spending limit.
 
 Budgets only send emails; they never stop anything. Deleting resources (Part N) is what stops cost.
 
+### A1b. Resource providers
+
+A new pay-as-you-go subscription has only a few resource providers registered. The portal
+usually registers one the first time you create that kind of resource, but not always, and the
+error is misleading (a storage account fails with **"SubscriptionNotFound"**). Check once:
+**Subscriptions → your subscription → Settings → Resource providers** and make sure these show
+**Registered** (select → Register): `Microsoft.Network`, `Microsoft.Compute`, `Microsoft.Storage`,
+`Microsoft.Cdn` (Front Door), `Microsoft.Insights`, `Microsoft.OperationalInsights`,
+`Microsoft.OperationsManagement` (Traffic Analytics).
+
 ### A2. Resource groups
 
 Create these (portal → **Resource groups** → **+ Create**). Add the tag `lab = az700` to each.
@@ -524,12 +534,14 @@ Central, VNet `vnet-core-hub`.
 - **Inbound endpoints:** `in-core`, subnet `snet-dns-in`, IP **dynamic** (gets 10.0.2.4) or
   static 10.0.2.4.
 - **Outbound endpoints:** `out-core`, subnet `snet-dns-out`.
-- **Ruleset:** create `dnsfrs-core`, add rule `onprem`: domain **`onprem.contoso.local.`**
+- **Ruleset:** create `dnsfrs-core`, add rule `onprem`: domain **`onprem.contoso.internal.`**
   (with the trailing dot), state Enabled, destination **192.168.10.53 port 53** (the head office
   dnsmasq). Link the ruleset to **`vnet-core-hub`**.
+  (Don't use a `.local` domain for this: Ubuntu's resolver treats `.local` as multicast DNS and
+  never sends it to a DNS server, so lookups fail with SERVFAIL even though the resolver works.)
 
 How it works: every VNet will use the inbound endpoint (10.0.2.4) as its DNS server. The resolver
-answers from the private zones linked to `vnet-core-hub`, and forwards `onprem.contoso.local`
+answers from the private zones linked to `vnet-core-hub`, and forwards `onprem.contoso.internal`
 through the outbound endpoint to the head office (via the VPN). Rulesets can only be linked to
 VNets in their own region, which is why everything points at the central inbound endpoint.
 
@@ -548,7 +560,7 @@ then `./hq.sh down && ./hq.sh up azure`.
 
 ### F5. Check
 
-- Azure → head office: Run command on `fr-web1`: `dig +short dc01.onprem.contoso.local` →
+- Azure → head office: Run command on `fr-web1`: `dig +short dc01.onprem.contoso.internal` →
   192.168.10.53.
 - Azure → Azure: `dig +short uk-web1.azure.contoso.internal` → 10.33.1.4.
 - Head office → Azure: `./hq.sh sh client` → `dig +short fr-web1.azure.contoso.internal` →
@@ -609,8 +621,11 @@ blocks UDP 53 breaks name resolution in all regions at once.
    From `fr-web1`: **403** (AuthorizationFailure): the storage firewall only admits `snet-data`.
    Effective routes on `es-data1` now show a **VirtualNetworkServiceEndpoint** route for Storage
    that is more specific than the 0.0.0.0/0 UDR: storage traffic skips the firewall.
-4. **Service endpoint policy:** create a second storage account `stother<digits>` (public, any
-   region) with its own container, file and SAS URL. Then **Service endpoint policies** →
+4. **Service endpoint policy:** create a second storage account `stother<digits>` (public access
+   enabled) **also in Spain Central**, with its own container, file and SAS URL. It must be in the
+   same region: the service endpoint only covers storage in the VNet's region, so an account
+   elsewhere would go through the firewall and be blocked there, which proves nothing about the
+   policy. Then **Service endpoint policies** →
    **+ Create** `sep-es-data`, Spain Central, resource: **only `stesdata<digits>`**. Associate it
    with `vnet-es-data / snet-data`. Now from `es-data1`: `stesdata` SAS URL → 200, `stother` SAS
    URL → **403**: the policy stops data being copied to other accounts (data exfiltration
@@ -629,7 +644,7 @@ base (prorated); Traffic Manager cents.
 1. **WAF policy:** **Web Application Firewall policies (WAF)** → **+ Create**: policy for
    **Regional WAF (Application Gateway)**, `wafp-fr`, `rg-contoso-fr`, France Central, policy
    mode **Prevention**, managed rule set **DRS 2.1** (default). **Custom rules** → add
-   `block-attack`: priority 10, match type String, variable **QueryString**, operator Contains,
+   `blockattack` (custom rule names allow letters and digits only): priority 10, match type String, variable **QueryString**, operator Contains,
    value `attack`, action **Deny**.
 2. **Application Gateway:** **Application gateways** → **+ Create**: `agw-fr`, `rg-contoso-fr`,
    France Central, tier **WAF V2**, autoscaling min 0 max 2, WAF policy `wafp-fr`, VNet
@@ -736,7 +751,9 @@ sees the traffic itself (unlike Front Door and the global load balancer).
 
 ### H7. Publish the Spain app through the firewall (DNAT)
 
-`fwp-contoso` → **Rule collections** → **+ Add** a **DNAT** collection `dnat-in`, priority 100:
+`fwp-contoso` → **Rule collections** → **+ Add** a **DNAT** collection `dnat-in`, priority 150
+(collection priorities start at 100 and must be unique in the group; DNAT collections are always
+evaluated first anyway):
 rule `es-app`: source `*`, protocol TCP, destination **`pip-fw-core`'s IP**, port **8080**,
 translated address **10.49.1.10** (the internal load balancer), translated port 80.
 
@@ -853,15 +870,15 @@ the firewall, blocked flows, top talkers.
 
 ### J2. Connection Monitor
 
-**Network Watcher** → **Connection monitor** → **+ Create**: `cm-contoso`, region Sweden
-Central, workspace `law-contoso`. Test groups (the portal installs the Network Watcher agent on
-the source VMs):
+A connection monitor only accepts **source VMs from its own region**, so create one per source
+region. **Network Watcher** → **Connection monitor** → **+ Create** (the portal installs the
+Network Watcher agent on the source VMs), workspace `law-contoso`, test frequency 30 s:
 
-| Test group | Sources | Destinations | Test |
-|---|---|---|---|
-| `tg-east-west` | `fr-web1`, `es-app1` | `uk-web1` (10.33.1.4) | TCP 80 |
-| `tg-to-hq` | `core-test`, `fr-web1` | 192.168.10.10 (external address) | ICMP |
-| `tg-pe` | `es-app1` | `stcontoso<digits>.blob.core.windows.net` | TCP 443 |
+| Monitor (region) | Test group | Source | Destination | Test |
+|---|---|---|---|---|
+| `cm-core` (Sweden Central) | `tg-to-hq` | `core-test` | 192.168.10.10 (external address) | ICMP |
+| `cm-core` (Sweden Central) | `tg-pe` | `core-test` | `stcontoso<digits>.blob.core.windows.net` | TCP 443 |
+| `cm-fr` (France Central) | `tg-east-west` | `fr-web1` | 10.33.1.4 (`uk-web1`) | TCP 80 |
 
 The topology view shows each path hop by hop, including the firewall and the VPN gateway.
 Leave it running during the failure drills.
@@ -870,7 +887,8 @@ Leave it running during the failure drills.
 
 1. **Monitor** → **Alerts** → **+ Create alert rule**, scope `vpngw-core`, signal **BGP Peer
    Status**, condition average < 1 over 5 minutes. Action group `ag-contoso` → email to you.
-2. Same for `cn-core-hq` signal **Tunnel Ingress Bytes** = 0 over 15 minutes.
+2. Optional: scope `vpngw-core`, signal **Tunnel Ingress Bytes**, split by dimension
+   **ConnectionName** = `cn-core-hq`, condition total = 0 over 15 minutes.
 3. Test it: `./hq.sh down` on the VPS for 10 minutes → emails arrive. `./hq.sh up azure` again.
 
 ---
@@ -955,7 +973,8 @@ $0.36/h + Firewall Basic in the hub $0.395/h ≈ $1.1/h. The hub and its gateway
    VPS public IP, **BGP address 192.168.255.1**, **ASN 65010**.
 2. `vhub-fab-it` → **VPN (Site to site)** → select `site-hq` → **Connect VPN sites**: PSK (a new
    random key), protocol IKEv2, **Propagate default route: off**, **Use policy based traffic
-   selector: off**, IPsec policy **Custom** with the same values as D6.
+   selector: off**, IPsec policy **Custom** with the same values as D6. One difference: Virtual
+   WAN names the PFS group **PFS14** (the classic gateway calls the same group PFS2048).
 3. **View/Configure** the hub's VPN gateway → note instance 0 and 1 public IPs and BGP IPs
    (inside 172.16.0.0/23).
 

@@ -35,6 +35,7 @@ fi
 
 frr_conf() {
   echo "frr defaults traditional"
+  echo "ip nht resolve-via-default"   # BGP neighbours are reached via the default route only
   echo "hostname $NAME"
   echo "log syslog informational"
   echo "route-map ALLOW-ALL permit 10"
@@ -72,7 +73,9 @@ sysctl -q --system
 
 # Kernel routes for the announced prefixes, via Azure's subnet gateway, before FRR starts.
 { echo "[Unit]"; echo "Description=Lab router static routes"; echo "After=network-online.target"
-  echo "Wants=network-online.target"; echo "Before=frr.service"
+  # No "Before=frr.service": FRR orders itself before network.target, so that would be a cycle
+  # and systemd drops one of the two jobs at boot. FRR picks up the kernel route when it appears.
+  echo "Wants=network-online.target"
   echo "[Service]"; echo "Type=oneshot"; echo "RemainAfterExit=yes"
   echo "ExecStart=/bin/true"
   for p in ${ADV//,/ }; do echo "ExecStart=/usr/sbin/ip route replace $p via $GW dev $DEV"; done

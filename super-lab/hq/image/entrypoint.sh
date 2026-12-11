@@ -65,8 +65,8 @@ swanctl_conn() {
 EOF
 }
 
-swanctl_secret() { # <name> <local_id> <remote_id>
-  printf '  ike-%s {\n    id-1 = %s\n    id-2 = %s\n    secret = "%s"\n  }\n' "$1" "$2" "$3" "$PSK"
+swanctl_secret() { # <name> <local_id> <remote_id> [psk]
+  printf '  ike-%s {\n    id-1 = %s\n    id-2 = %s\n    secret = "%s"\n  }\n' "$1" "$2" "$3" "${4:-$PSK}"
 }
 
 start_charon() {
@@ -116,6 +116,14 @@ role_router() {
   local local_id=${IKE_LOCAL_ID:-$WAN_IP}
   local -a peers bgps; read -ra peers <<<"$(csv "$PEER_IPS")"; read -ra bgps <<<"$(csv "$PEER_BGP_IPS")"
   ((${#peers[@]} == ${#bgps[@]})) || die "PEER_IPS and PEER_BGP_IPS need the same number of entries"
+  # Optional second Azure side (Fabrikam Virtual WAN): own tunnels, own PSK, own BGP peer group.
+  local -a fpeers=() fbgps=()
+  if [[ -n "${FAB_PEER_IPS:-}" ]]; then
+    read -ra fpeers <<<"$(csv "$FAB_PEER_IPS")"; read -ra fbgps <<<"$(csv "${FAB_PEER_BGP_IPS:-}")"
+    ((${#fpeers[@]} == ${#fbgps[@]})) || die "FAB_PEER_IPS and FAB_PEER_BGP_IPS need the same number of entries"
+    [[ "${FAB_PSK:-}" =~ ^[A-Za-z0-9._-]{20,}$ ]] || die "FAB_PSK missing or too short"
+  fi
+  local off=${#peers[@]}
 
   add_loopback "$HQ_BGP_IP"
 
@@ -125,8 +133,13 @@ role_router() {
       add_tunnel "$i" "$wan_dev" "$HQ_BGP_IP" "${bgps[$i]}"
       swanctl_conn "gw$i" $((i + 1)) "$WAN_IP" "$local_id" "${peers[$i]}" "${peers[$i]}" start
     done
+    for i in "${!fpeers[@]}"; do
+      add_tunnel $((off + i)) "$wan_dev" "$HQ_BGP_IP" "${fbgps[$i]}"
+      swanctl_conn "fab$i" $((off + i + 1)) "$WAN_IP" "$local_id" "${fpeers[$i]}" "${fpeers[$i]}" start
+    done
     echo "}"; echo "secrets {"
     for i in "${!peers[@]}"; do swanctl_secret "gw$i" "$local_id" "${peers[$i]}"; done
+    for i in "${!fpeers[@]}"; do swanctl_secret "fab$i" "$local_id" "${fpeers[$i]}" "$FAB_PSK"; done
     echo "}"; } >/etc/swanctl/swanctl.conf
   chmod 600 /etc/swanctl/swanctl.conf
 
@@ -136,7 +149,15 @@ role_router() {
     local n=10
     for p in $(csv "$ACCEPT_PREFIXES"); do echo "ip prefix-list FROM-AZURE seq $n permit $p le 24"; n=$((n + 10)); done
     n=10
-    for p in $(csv "$ADVERTISE"); do echo "ip prefix-list TO-AZURE seq $n permit $p"; n=$((n + 10)); done
+    for p in $(csv "$ADVERTISE"); do
+      echo "ip prefix-list TO-AZURE seq $n permit $p"; echo "ip prefix-list TO-FABRIKAM seq $n permit $p"; n=$((n + 10))
+    done
+    if ((${#fpeers[@]})); then  # transit: each Azure side learns the other's prefixes through the head office
+      echo "ip prefix-list TO-AZURE seq 500 permit ${FAB_PREFIXES:-172.16.0.0/12} le 24"
+      echo "ip prefix-list TO-FABRIKAM seq 500 permit ${CONTOSO_PREFIXES:-10.0.0.0/8} le 24"
+      echo "route-map TO-FABRIKAM permit 10"
+      echo " match ip address prefix-list TO-FABRIKAM"
+    fi
     echo "route-map FROM-AZURE permit 10"
     echo " match ip address prefix-list FROM-AZURE"
     echo "route-map TO-AZURE permit 10"
@@ -149,11 +170,27 @@ role_router() {
     echo " neighbor AZURE update-source $HQ_BGP_IP"
     echo " neighbor AZURE timers 10 30"
     for b in "${bgps[@]}"; do echo " neighbor $b peer-group AZURE"; done
+    if ((${#fpeers[@]})); then
+      echo " neighbor FABRIKAM peer-group"
+      echo " neighbor FABRIKAM remote-as ${FAB_ASN:-65515}"
+      echo " neighbor FABRIKAM ebgp-multihop 2"
+      echo " neighbor FABRIKAM update-source $HQ_BGP_IP"
+      echo " neighbor FABRIKAM timers 10 30"
+      for b in "${fbgps[@]}"; do echo " neighbor $b peer-group FABRIKAM"; done
+    fi
     echo " address-family ipv4 unicast"
     for p in $(csv "$ADVERTISE"); do echo "  network $p"; done
     echo "  neighbor AZURE soft-reconfiguration inbound"
     echo "  neighbor AZURE route-map FROM-AZURE in"
     echo "  neighbor AZURE route-map TO-AZURE out"
+    if ((${#fpeers[@]})); then
+      # Both Azure sides use AS 65515: replace it in the path, or each side drops the other's routes.
+      echo "  neighbor AZURE as-override"
+      echo "  neighbor FABRIKAM as-override"
+      echo "  neighbor FABRIKAM soft-reconfiguration inbound"
+      echo "  neighbor FABRIKAM route-map FROM-AZURE in"
+      echo "  neighbor FABRIKAM route-map TO-FABRIKAM out"
+    fi
     echo "  maximum-paths 2"
     echo " exit-address-family"; } >/etc/frr/frr.conf
 
@@ -208,17 +245,17 @@ role_dns() {
   if [[ -n "${AZURE_DNS_IP:-}" ]]; then
     for z in $(csv "$AZURE_DNS_ZONES"); do fwd+=("--server=/$z/$AZURE_DNS_IP"); done
   fi
-  log "dnsmasq: onprem.contoso.local authoritative; forwarding ${AZURE_DNS_ZONES:-nothing} to ${AZURE_DNS_IP:-none}"
-  dnsmasq_run --listen-address="$DNS_IP" --local=/onprem.contoso.local/ --domain=onprem.contoso.local \
-    --host-record=dc01.onprem.contoso.local,"$DNS_IP" \
-    --host-record=client.onprem.contoso.local,"$CLIENT_IP" \
-    --host-record=cpe.onprem.contoso.local,"$HQ_LAN_IP" "${fwd[@]}"
+  log "dnsmasq: onprem.contoso.internal authoritative; forwarding ${AZURE_DNS_ZONES:-nothing} to ${AZURE_DNS_IP:-none}"
+  dnsmasq_run --listen-address="$DNS_IP" --local=/onprem.contoso.internal/ --domain=onprem.contoso.internal \
+    --host-record=dc01.onprem.contoso.internal,"$DNS_IP" \
+    --host-record=client.onprem.contoso.internal,"$CLIENT_IP" \
+    --host-record=cpe.onprem.contoso.internal,"$HQ_LAN_IP" "${fwd[@]}"
 }
 
 role_client() {
   ip route replace default via "$HQ_LAN_IP"
   echo "nameserver $DNS_IP" >/etc/resolv.conf
-  echo "search onprem.contoso.local" >>/etc/resolv.conf
+  echo "search onprem.contoso.internal" >>/etc/resolv.conf
   log "client ready (default via $HQ_LAN_IP, dns $DNS_IP)"
   exec sleep infinity
 }

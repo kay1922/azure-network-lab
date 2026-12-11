@@ -13,7 +13,7 @@ of Contoso's services privately. You connect as a remote employee from your lapt
 ## Locations
 
 1. **Head office (your VPS, Docker).** A router container (strongSwan for IPsec, FRR for BGP),
-   a DNS server (dnsmasq, zone `onprem.contoso.local`) and a test client. It connects to the
+   a DNS server (dnsmasq, zone `onprem.contoso.internal`) and a test client. It connects to the
    core over two IPsec tunnels with BGP, and later also to Fabrikam. Costs nothing in Azure.
    Built in [`hq/`](hq/README.md).
 2. **Core / super hub (Sweden Central).** VPN gateway (active-active, site-to-site to head office,

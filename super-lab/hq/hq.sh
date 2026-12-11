@@ -35,7 +35,7 @@ load_env() {
   if [[ "$1" == local && -z "${PSK:-}" ]]; then
     PSK=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)
   fi
-  export PSK="${PSK:-}"
+  export PSK="${PSK:-}" FAB_PEER_IPS="${FAB_PEER_IPS:-}" FAB_PEER_BGP_IPS="${FAB_PEER_BGP_IPS:-}" FAB_PSK="${FAB_PSK:-}"
   if [[ "$1" == local ]]; then  # head-office DNS forwards this zone to the stand-in Azure VM
     export AZURE_DNS_IP=${AZURE_DNS_IP:-10.0.1.10} AZURE_DNS_ZONES=${AZURE_DNS_ZONES:-azure.contoso.internal}
   fi
@@ -54,13 +54,13 @@ x() { docker exec "hq-$1-1" "${@:2}"; }   # x <service> <cmd...>
 fw_apply() {
   sudo -n true 2>/dev/null || die "azure mode needs sudo for the DOCKER-USER firewall rule"
   sudo iptables -N "$FW_CHAIN" 2>/dev/null || sudo iptables -F "$FW_CHAIN"
-  for ip in ${PEER_IPS//,/ }; do
+  for ip in ${PEER_IPS//,/ } ${FAB_PEER_IPS//,/ }; do
     sudo iptables -A "$FW_CHAIN" -s "$ip" -j RETURN
   done
   sudo iptables -A "$FW_CHAIN" -j DROP
   sudo iptables -C DOCKER-USER -d "$CPE_UPLINK_IP" -p udp -m multiport --dports 500,4500 -j "$FW_CHAIN" 2>/dev/null ||
     sudo iptables -I DOCKER-USER -d "$CPE_UPLINK_IP" -p udp -m multiport --dports 500,4500 -j "$FW_CHAIN"
-  log "firewall: UDP 500/4500 to cpe allowed only from ${PEER_IPS}"
+  log "firewall: UDP 500/4500 to cpe allowed only from ${PEER_IPS}${FAB_PEER_IPS:+,$FAB_PEER_IPS}"
 }
 fw_remove() {
   sudo -n true 2>/dev/null || return 0
@@ -135,8 +135,8 @@ cmd_test() {
     log "routes on cpe"
     x cpe ip route | grep -E 'xfrm|nexthop|^10\.' | sed 's/^/    /'
     check "client -> Azure test VM 10.0.1.10 (ping through the tunnel)" x client ping -c 3 -W 2 10.0.1.10
-    check "DNS: dc01.onprem.contoso.local -> 192.168.10.53" \
-      bash -c "docker exec hq-client-1 dig +short dc01.onprem.contoso.local | grep -qx 192.168.10.53"
+    check "DNS: dc01.onprem.contoso.internal -> 192.168.10.53" \
+      bash -c "docker exec hq-client-1 dig +short dc01.onprem.contoso.internal | grep -qx 192.168.10.53"
     check "DNS: vm1.azure.contoso.internal forwarded through the tunnel -> 10.0.1.10" \
       bash -c "docker exec hq-client-1 dig +short vm1.azure.contoso.internal | grep -qx 10.0.1.10"
     log "failover: stopping gateway instance 0"

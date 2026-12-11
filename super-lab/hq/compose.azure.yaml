@@ -17,6 +17,10 @@ services:
       IKE_PROPOSAL: aes256-sha256-modp2048
       ESP_PROPOSAL: aes256gcm16-modp2048
       PSK: ${PSK:?PSK not set}
+      # Optional: Fabrikam Virtual WAN (PORTAL-GUIDE Part L). Empty = Contoso only.
+      FAB_PEER_IPS: ${FAB_PEER_IPS:-}
+      FAB_PEER_BGP_IPS: ${FAB_PEER_BGP_IPS:-}
+      FAB_PSK: ${FAB_PSK:-}
     ports:
       - "500:500/udp"
       - "4500:4500/udp"

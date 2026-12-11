@@ -7,3 +7,5 @@ lab.env
 # super lab head office
 super-lab/hq/hq.env
 super-lab/hq/.hq-mode
+super-lab/azure/.state
+super-lab/azure/.p2s/

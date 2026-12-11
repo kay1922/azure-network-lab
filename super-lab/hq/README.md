@@ -9,7 +9,7 @@ gateway. See [../SUPER-LAB.md](../SUPER-LAB.md) for the whole lab.
 | Container | Role | Address |
 |---|---|---|
 | `cpe` | Router: strongSwan (IKEv2, route-based tunnels on xfrm interfaces) + FRR (BGP AS 65010) | LAN 192.168.10.1, BGP 192.168.255.1 |
-| `dns` | dnsmasq: authoritative for `onprem.contoso.local`, forwards Azure zones through the tunnel | 192.168.10.53 |
+| `dns` | dnsmasq: authoritative for `onprem.contoso.internal`, forwards Azure zones through the tunnel | 192.168.10.53 |
 | `client` | Test machine with ping, dig, curl, mtr, tcpdump | 192.168.10.10 |
 
 Local test mode adds stand-ins for Azure, on internal Docker networks only:
